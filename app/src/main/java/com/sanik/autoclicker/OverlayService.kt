@@ -295,18 +295,26 @@ class OverlayService : Service() {
             jsRunner.stop()
             startBtn?.text = "▶"
             startBtn?.background = roundedBg("#2E7D32", 10f)
+            Toast.makeText(this, "Остановлено", Toast.LENGTH_SHORT).show()
             return
         }
         if (ClickAccessibilityService.instance == null) {
-            Toast.makeText(this, "Включи Спец. возможности для SanikClick", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Включи Спец. возможности для SanikClick!", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (activeScript.isBlank()) {
+            Toast.makeText(this, "Скрипт пустой! Открой приложение и нажми Запустить панель", Toast.LENGTH_LONG).show()
             return
         }
         startBtn?.text = "■"
         startBtn?.background = roundedBg("#C62828", 10f)
+        Toast.makeText(this, "Скрипт запущен", Toast.LENGTH_SHORT).show()
         jsRunner.start(
             activeScript,
             onError = { err ->
-                mainHandler.post { Toast.makeText(this, "JS ошибка: $err", Toast.LENGTH_LONG).show() }
+                mainHandler.post {
+                    Toast.makeText(this, "JS ошибка: $err", Toast.LENGTH_LONG).show()
+                }
             },
             onStopped = {
                 mainHandler.post {
