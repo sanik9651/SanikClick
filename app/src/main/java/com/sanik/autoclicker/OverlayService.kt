@@ -71,7 +71,9 @@ class OverlayService : Service() {
         val oldH = screenH
         updateScreenSize()
         if ((oldW != screenW || oldH != screenH) && mediaProjection != null) {
-            mainHandler.postDelayed({ recreateVirtualDisplay() }, 200L)
+            mainHandler.postDelayed({
+                try { recreateVirtualDisplay() } catch (_: Throwable) {}
+            }, 600L)
         }
     }
 
@@ -135,7 +137,7 @@ class OverlayService : Service() {
             override fun onStop() {
                 mainHandler.post {
                     jsRunner.stop()
-                    stopSelf()
+                    releaseProjection()
                 }
             }
         }, mainHandler)
@@ -147,15 +149,19 @@ class OverlayService : Service() {
 
     private fun recreateVirtualDisplay() {
         val projection = mediaProjection ?: return
-        virtualDisplay?.release()
-        imageReader?.close()
-        imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
-        virtualDisplay = projection.createVirtualDisplay(
-            "SanikCapture",
-            screenW, screenH, resources.displayMetrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            imageReader?.surface, null, mainHandler
-        )
+        try {
+            virtualDisplay?.release()
+            imageReader?.close()
+            imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
+            virtualDisplay = projection.createVirtualDisplay(
+                "SanikCapture",
+                screenW, screenH, resources.displayMetrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader?.surface, null, mainHandler
+            )
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Перезахват: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
     }
 
     fun getPixelColor(x: Int, y: Int): Int {
