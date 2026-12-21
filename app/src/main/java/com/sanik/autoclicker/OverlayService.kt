@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
 import android.graphics.*
 import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
@@ -19,10 +20,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.*
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import android.widget.*
 import androidx.core.app.NotificationCompat
 import kotlin.math.abs
 
@@ -31,6 +29,8 @@ class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private var panelView: View? = null
     private var pickerView: View? = null
+    private var pickerInfoText: TextView? = null
+    private var pickerColorBox: View? = null
     private var startBtn: Button? = null
 
     private var mediaProjection: MediaProjection? = null
@@ -38,6 +38,13 @@ class OverlayService : Service() {
     private var imageReader: ImageReader? = null
     private var screenW = 1080
     private var screenH = 2400
+
+    @Volatile
+    private var lastBitmap: Bitmap? = null
+    private val bitmapLock = Any()
+
+    private var savedResultCode = Activity.RESULT_CANCELED
+    private var savedResultData: Intent? = null
 
     private val jsRunner = JsRunner(this)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -56,6 +63,16 @@ class OverlayService : Service() {
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
         updateScreenSize()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val oldW = screenW
+        val oldH = screenH
+        updateScreenSize()
+        if ((oldW != screenW || oldH != screenH) && mediaProjection != null) {
+            mainHandler.postDelayed({ recreateVirtualDisplay() }, 200L)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -80,6 +97,8 @@ class OverlayService : Service() {
             }
 
             if (code == Activity.RESULT_OK && data != null) {
+                savedResultCode = code
+                savedResultData = data
                 try {
                     initProjection(code, data)
                     if (panelView == null) {
@@ -122,6 +141,14 @@ class OverlayService : Service() {
         }, mainHandler)
 
         mediaProjection = projection
+        recreateVirtualDisplay()
+        Toast.makeText(this, "Панель готова (${screenW}x${screenH})", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun recreateVirtualDisplay() {
+        val projection = mediaProjection ?: return
+        virtualDisplay?.release()
+        imageReader?.close()
         imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
         virtualDisplay = projection.createVirtualDisplay(
             "SanikCapture",
@@ -129,35 +156,51 @@ class OverlayService : Service() {
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface, null, mainHandler
         )
-        Toast.makeText(this, "Панель готова", Toast.LENGTH_SHORT).show()
     }
 
     fun getPixelColor(x: Int, y: Int): Int {
-        val img = imageReader?.acquireLatestImage() ?: return 0
-        return try {
-            val plane = img.planes[0]
-            val buf = plane.buffer
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val cx = x.coerceIn(0, img.width - 1)
-            val cy = y.coerceIn(0, img.height - 1)
-            val offset = cy * rowStride + cx * pixelStride
-            val r = buf.get(offset).toInt() and 0xFF
-            val g = buf.get(offset + 1).toInt() and 0xFF
-            val b = buf.get(offset + 2).toInt() and 0xFF
-            Color.rgb(r, g, b)
+        try {
+            val img = imageReader?.acquireLatestImage()
+            if (img != null) {
+                try {
+                    val plane = img.planes[0]
+                    val buf = plane.buffer
+                    val pixelStride = plane.pixelStride
+                    val rowStride = plane.rowStride
+                    val rowPadding = rowStride - pixelStride * img.width
+                    val bmp = Bitmap.createBitmap(
+                        img.width + rowPadding / pixelStride,
+                        img.height,
+                        Bitmap.Config.ARGB_8888
+                    )
+                    bmp.copyPixelsFromBuffer(buf)
+                    synchronized(bitmapLock) {
+                        lastBitmap?.recycle()
+                        lastBitmap = bmp
+                    }
+                } finally {
+                    img.close()
+                }
+            }
         } catch (_: Throwable) {
-            0
-        } finally {
-            img.close()
+        }
+
+        synchronized(bitmapLock) {
+            val bmp = lastBitmap ?: return 0
+            val cx = x.coerceIn(0, bmp.width - 1)
+            val cy = y.coerceIn(0, bmp.height - 1)
+            return bmp.getPixel(cx, cy)
         }
     }
 
-    private fun roundedBg(colorHex: String, radiusDp: Float = 14f): GradientDrawable {
-        val r = radiusDp * resources.displayMetrics.density
+    private fun roundedBg(colorHex: String, radiusDp: Float = 14f, strokeHex: String? = null): GradientDrawable {
+        val dp = resources.displayMetrics.density
         return GradientDrawable().apply {
             setColor(Color.parseColor(colorHex))
-            cornerRadius = r
+            cornerRadius = radiusDp * dp
+            if (strokeHex != null) {
+                setStroke((1 * dp).toInt(), Color.parseColor(strokeHex))
+            }
         }
     }
 
@@ -166,8 +209,8 @@ class OverlayService : Service() {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = roundedBg("#E616181D", 16f)
-            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
+            background = roundedBg("#EE14171D", 16f, "#303642")
+            setPadding((6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
         }
 
         val params = WindowManager.LayoutParams(
@@ -182,9 +225,11 @@ class OverlayService : Service() {
             y = (160 * dp).toInt()
         }
 
-        val btnMargin = LinearLayout.LayoutParams(
-            (46 * dp).toInt(), (40 * dp).toInt()
-        ).apply { setMargins((4 * dp).toInt(), 0, (4 * dp).toInt(), 0) }
+        val btnLp = {
+            LinearLayout.LayoutParams((42 * dp).toInt(), (38 * dp).toInt()).apply {
+                setMargins((3 * dp).toInt(), 0, (3 * dp).toInt(), 0)
+            }
+        }
 
         startBtn = Button(this).apply {
             text = "▶"
@@ -192,26 +237,26 @@ class OverlayService : Service() {
             setTextColor(Color.WHITE)
             background = roundedBg("#2E7D32", 10f)
             setPadding(0, 0, 0, 0)
-            layoutParams = btnMargin
+            layoutParams = btnLp()
             setOnClickListener { toggleScript() }
         }
 
         val pickBtn = Button(this).apply {
             text = "🎯"
-            textSize = 15f
-            background = roundedBg("#2B303B", 10f)
+            textSize = 14f
+            background = roundedBg("#262C36", 10f)
             setPadding(0, 0, 0, 0)
-            layoutParams = btnMargin
+            layoutParams = btnLp()
             setOnClickListener { togglePicker() }
         }
 
         val closeBtn = Button(this).apply {
             text = "✕"
             textSize = 14f
-            setTextColor(Color.parseColor("#E0E0E0"))
+            setTextColor(Color.parseColor("#D0D5DC"))
             background = roundedBg("#3A3F4B", 10f)
             setPadding(0, 0, 0, 0)
-            layoutParams = btnMargin
+            layoutParams = btnLp()
             setOnClickListener { stopSelf() }
         }
 
@@ -272,19 +317,83 @@ class OverlayService : Service() {
         )
     }
 
+    private fun removePicker() {
+        pickerView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        pickerView = null
+        pickerInfoText = null
+        pickerColorBox = null
+    }
+
     private fun togglePicker() {
         if (pickerView != null) {
-            wm.removeView(pickerView)
-            pickerView = null
+            removePicker()
             return
         }
 
-        val info = TextView(this).apply {
-            text = "⊕"
-            textSize = 28f
-            setTextColor(Color.CYAN)
-            setPadding(16, 16, 16, 16)
+        val dp = resources.displayMetrics.density
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
         }
+
+        val cross = TextView(this).apply {
+            text = "⊕"
+            textSize = 26f
+            setTextColor(Color.CYAN)
+            gravity = Gravity.CENTER
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg("#EE14171D", 10f, "#3A4252")
+            setPadding((8 * dp).toInt(), (4 * dp).toInt(), (6 * dp).toInt(), (4 * dp).toInt())
+        }
+
+        pickerColorBox = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams((16 * dp).toInt(), (16 * dp).toInt()).apply {
+                marginEnd = (6 * dp).toInt()
+            }
+            background = roundedBg("#000000", 4f, "#FFFFFF")
+        }
+
+        pickerInfoText = TextView(this).apply {
+            text = "0, 0 #000000"
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, (6 * dp).toInt(), 0)
+        }
+
+        val copyBtn = Button(this).apply {
+            text = "Копир."
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = roundedBg("#1976D2", 8f)
+            setPadding((8 * dp).toInt(), 0, (8 * dp).toInt(), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, (28 * dp).toInt()
+            ).apply { marginEnd = (4 * dp).toInt() }
+        }
+
+        val delBtn = Button(this).apply {
+            text = "✕"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            background = roundedBg("#B71C1C", 8f)
+            setPadding(0, 0, 0, 0)
+            layoutParams = LinearLayout.LayoutParams((28 * dp).toInt(), (28 * dp).toInt())
+            setOnClickListener { removePicker() }
+        }
+
+        card.addView(pickerColorBox)
+        card.addView(pickerInfoText)
+        card.addView(copyBtn)
+        card.addView(delBtn)
+
+        container.addView(cross)
+        container.addView(card)
 
         val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -294,51 +403,58 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = screenW / 2
-            y = screenH / 2
+            x = screenW / 2 - 120
+            y = screenH / 2 - 60
+        }
+
+        val updateReadout: () -> Triple<Int, Int, String> = {
+            val loc = IntArray(2)
+            cross.getLocationOnScreen(loc)
+            val cx = loc[0] + cross.width / 2
+            val cy = loc[1] + cross.height / 2
+            val c = getPixelColor(cx, cy)
+            val hex = String.format("#%06X", 0xFFFFFF and c)
+            pickerInfoText?.text = "$cx, $cy $hex"
+            pickerColorBox?.background = roundedBg(hex, 4f, "#FFFFFF")
+            Triple(cx, cy, hex)
+        }
+
+        copyBtn.setOnClickListener {
+            val (cx, cy, hex) = updateReadout()
+            val snippet = "{ x: $cx, y: $cy, color: \"$hex\" }"
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("point", snippet))
+            Toast.makeText(this, "Скопировано: $snippet", Toast.LENGTH_SHORT).show()
         }
 
         var downX = 0f; var downY = 0f; var sx = 0; var sy = 0
-        var moved = false
-        info.setOnTouchListener { _, ev ->
+        container.setOnTouchListener { _, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX; downY = ev.rawY
                     sx = p.x; sy = p.y
-                    moved = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (ev.rawX - downX).toInt()
                     val dy = (ev.rawY - downY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) {
-                        moved = true
-                        p.x = sx + dx
-                        p.y = sy + dy
-                        wm.updateViewLayout(info, p)
-                    }
+                    p.x = sx + dx
+                    p.y = sy + dy
+                    wm.updateViewLayout(container, p)
+                    updateReadout()
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
-                        val loc = IntArray(2)
-                        info.getLocationOnScreen(loc)
-                        val cx = loc[0] + info.width / 2
-                        val cy = loc[1] + info.height / 2
-                        val hex = String.format("#%06X", 0xFFFFFF and getPixelColor(cx, cy))
-                        val snippet = "{ x: $cx, y: $cy, color: \"$hex\" }"
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cm.setPrimaryClip(ClipData.newPlainText("point", snippet))
-                        Toast.makeText(this, "Скопировано: $snippet", Toast.LENGTH_LONG).show()
-                    }
+                    updateReadout()
                     true
                 }
                 else -> false
             }
         }
 
-        pickerView = info
-        wm.addView(info, p)
+        pickerView = container
+        wm.addView(container, p)
+        mainHandler.postDelayed({ if (pickerView != null) updateReadout() }, 150L)
     }
 
     private fun createNotificationChannel() {
@@ -362,8 +478,12 @@ class OverlayService : Service() {
     override fun onDestroy() {
         jsRunner.stop()
         releaseProjection()
+        synchronized(bitmapLock) {
+            lastBitmap?.recycle()
+            lastBitmap = null
+        }
         panelView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
-        pickerView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        removePicker()
         super.onDestroy()
     }
 }

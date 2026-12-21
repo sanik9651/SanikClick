@@ -83,12 +83,15 @@ class JsRunner(
                         val need = minHits.toInt()
                         val limit = diffLimit.toInt()
                         var hits = 0
+                        var validSamples = 0
 
                         for (gy in 0 until 3) {
                             val py = (y + (h * (gy * 2 + 1)) / 6.0).roundToInt()
                             for (gx in 0 until 3) {
                                 val px = (x + (w * (gx * 2 + 1)) / 6.0).roundToInt()
                                 val c = service.getPixelColor(px, py)
+                                if (c == 0) continue
+                                validSamples++
                                 val d = max(
                                     abs(Color.red(c) - bgR),
                                     max(abs(Color.green(c) - bgG), abs(Color.blue(c) - bgB))
@@ -99,6 +102,7 @@ class JsRunner(
                                 }
                             }
                         }
+                        if (validSamples == 0) return false
                         return false
                     }
 

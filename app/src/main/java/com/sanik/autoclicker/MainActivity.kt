@@ -1,6 +1,7 @@
 package com.sanik.autoclicker
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -72,12 +73,12 @@ class MainActivity : AppCompatActivity() {
             textSize = 22f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, (12 * dp).toInt())
+            setPadding(0, 0, 0, (10 * dp).toInt())
         }
 
-        val btnRow = LinearLayout(this).apply {
+        val permRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 0, 0, (12 * dp).toInt())
+            setPadding(0, 0, 0, (8 * dp).toInt())
         }
 
         val accBtn = Button(this).apply {
@@ -85,8 +86,8 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             setTextColor(Color.WHITE)
             background = cardBg("#232732", 12f)
-            layoutParams = LinearLayout.LayoutParams(0, (44 * dp).toInt(), 1f).apply {
-                marginEnd = (6 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(0, (42 * dp).toInt(), 1f).apply {
+                marginEnd = (5 * dp).toInt()
             }
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
@@ -96,8 +97,8 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             setTextColor(Color.WHITE)
             background = cardBg("#232732", 12f)
-            layoutParams = LinearLayout.LayoutParams(0, (44 * dp).toInt(), 1f).apply {
-                marginStart = (6 * dp).toInt()
+            layoutParams = LinearLayout.LayoutParams(0, (42 * dp).toInt(), 1f).apply {
+                marginStart = (5 * dp).toInt()
             }
             setOnClickListener {
                 startActivity(
@@ -105,8 +106,45 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
-        btnRow.addView(accBtn)
-        btnRow.addView(overlayBtn)
+        permRow.addView(accBtn)
+        permRow.addView(overlayBtn)
+
+        val toolRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, (10 * dp).toInt())
+        }
+
+        val pasteBtn = Button(this).apply {
+            text = "Вставить"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cardBg("#1E293B", 10f)
+            layoutParams = LinearLayout.LayoutParams(0, (38 * dp).toInt(), 1f).apply {
+                marginEnd = (5 * dp).toInt()
+            }
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clip = cm.primaryClip?.getItemAt(0)?.text?.toString()
+                if (!clip.isNullOrEmpty()) {
+                    editor.text.insert(editor.selectionStart.coerceAtLeast(0), clip)
+                }
+            }
+        }
+
+        val resetBtn = Button(this).apply {
+            text = "Шаблон"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cardBg("#1E293B", 10f)
+            layoutParams = LinearLayout.LayoutParams(0, (38 * dp).toInt(), 1f).apply {
+                marginStart = (5 * dp).toInt()
+            }
+            setOnClickListener {
+                editor.setText(DEFAULT_SCRIPT)
+            }
+        }
+        toolRow.addView(pasteBtn)
+        toolRow.addView(resetBtn)
 
         val editorBox = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -147,7 +185,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         root.addView(title)
-        root.addView(btnRow)
+        root.addView(permRow)
+        root.addView(toolRow)
         root.addView(editorBox)
         root.addView(runBtn)
         setContentView(root)
