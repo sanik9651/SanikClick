@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.*
+import android.graphics.drawable.GradientDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -53,13 +55,22 @@ class OverlayService : Service() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
-        startForeground(1, buildNotification())
         updateScreenSize()
-        showPanel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_START) {
+            val notification = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    1,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                )
+            } else {
+                startForeground(1, notification)
+            }
+
             val code = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
             val data: Intent? = if (Build.VERSION.SDK_INT >= 33) {
                 intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -67,8 +78,20 @@ class OverlayService : Service() {
                 @Suppress("DEPRECATION")
                 intent.getParcelableExtra(EXTRA_RESULT_DATA)
             }
+
             if (code == Activity.RESULT_OK && data != null) {
-                initProjection(code, data)
+                try {
+                    initProjection(code, data)
+                    if (panelView == null) {
+                        showPanel()
+                    }
+                } catch (e: Throwable) {
+                    Toast.makeText(this, "Ошибка запуска: ${e.message}", Toast.LENGTH_LONG).show()
+                    stopSelf()
+                }
+            } else {
+                Toast.makeText(this, "Нет разрешения на захват экрана", Toast.LENGTH_SHORT).show()
+                stopSelf()
             }
         }
         return START_NOT_STICKY
@@ -86,15 +109,27 @@ class OverlayService : Service() {
         releaseProjection()
         updateScreenSize()
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        mediaProjection = mpm.getMediaProjection(code, data)
+        val projection = mpm.getMediaProjection(code, data)
+            ?: throw IllegalStateException("MediaProjection == null")
+
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post {
+                    jsRunner.stop()
+                    stopSelf()
+                }
+            }
+        }, mainHandler)
+
+        mediaProjection = projection
         imageReader = ImageReader.newInstance(screenW, screenH, PixelFormat.RGBA_8888, 2)
-        virtualDisplay = mediaProjection?.createVirtualDisplay(
+        virtualDisplay = projection.createVirtualDisplay(
             "SanikCapture",
             screenW, screenH, resources.displayMetrics.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
             imageReader?.surface, null, mainHandler
         )
-        Toast.makeText(this, "Захват экрана готов", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "Панель готова", Toast.LENGTH_SHORT).show()
     }
 
     fun getPixelColor(x: Int, y: Int): Int {
@@ -118,11 +153,21 @@ class OverlayService : Service() {
         }
     }
 
+    private fun roundedBg(colorHex: String, radiusDp: Float = 14f): GradientDrawable {
+        val r = radiusDp * resources.displayMetrics.density
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(colorHex))
+            cornerRadius = r
+        }
+    }
+
     private fun showPanel() {
+        val dp = resources.displayMetrics.density
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(Color.parseColor("#DD1E1E1E"))
-            setPadding(8, 8, 8, 8)
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedBg("#E616181D", 16f)
+            setPadding((8 * dp).toInt(), (6 * dp).toInt(), (8 * dp).toInt(), (6 * dp).toInt())
         }
 
         val params = WindowManager.LayoutParams(
@@ -133,26 +178,40 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 40
-            y = 220
+            x = (24 * dp).toInt()
+            y = (160 * dp).toInt()
         }
+
+        val btnMargin = LinearLayout.LayoutParams(
+            (46 * dp).toInt(), (40 * dp).toInt()
+        ).apply { setMargins((4 * dp).toInt(), 0, (4 * dp).toInt(), 0) }
 
         startBtn = Button(this).apply {
             text = "▶"
+            textSize = 15f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2E7D32"))
+            background = roundedBg("#2E7D32", 10f)
+            setPadding(0, 0, 0, 0)
+            layoutParams = btnMargin
             setOnClickListener { toggleScript() }
         }
 
         val pickBtn = Button(this).apply {
             text = "🎯"
+            textSize = 15f
+            background = roundedBg("#2B303B", 10f)
+            setPadding(0, 0, 0, 0)
+            layoutParams = btnMargin
             setOnClickListener { togglePicker() }
         }
 
         val closeBtn = Button(this).apply {
             text = "✕"
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#424242"))
+            textSize = 14f
+            setTextColor(Color.parseColor("#E0E0E0"))
+            background = roundedBg("#3A3F4B", 10f)
+            setPadding(0, 0, 0, 0)
+            layoutParams = btnMargin
             setOnClickListener { stopSelf() }
         }
 
@@ -190,7 +249,7 @@ class OverlayService : Service() {
         if (jsRunner.running) {
             jsRunner.stop()
             startBtn?.text = "▶"
-            startBtn?.setBackgroundColor(Color.parseColor("#2E7D32"))
+            startBtn?.background = roundedBg("#2E7D32", 10f)
             return
         }
         if (ClickAccessibilityService.instance == null) {
@@ -198,7 +257,7 @@ class OverlayService : Service() {
             return
         }
         startBtn?.text = "■"
-        startBtn?.setBackgroundColor(Color.parseColor("#C62828"))
+        startBtn?.background = roundedBg("#C62828", 10f)
         jsRunner.start(
             activeScript,
             onError = { err ->
@@ -207,7 +266,7 @@ class OverlayService : Service() {
             onStopped = {
                 mainHandler.post {
                     startBtn?.text = "▶"
-                    startBtn?.setBackgroundColor(Color.parseColor("#2E7D32"))
+                    startBtn?.background = roundedBg("#2E7D32", 10f)
                 }
             }
         )
@@ -222,7 +281,7 @@ class OverlayService : Service() {
 
         val info = TextView(this).apply {
             text = "⊕"
-            textSize = 26f
+            textSize = 28f
             setTextColor(Color.CYAN)
             setPadding(16, 16, 16, 16)
         }
@@ -303,8 +362,8 @@ class OverlayService : Service() {
     override fun onDestroy() {
         jsRunner.stop()
         releaseProjection()
-        panelView?.let { wm.removeView(it) }
-        pickerView?.let { wm.removeView(it) }
+        panelView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
+        pickerView?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
         super.onDestroy()
     }
 }

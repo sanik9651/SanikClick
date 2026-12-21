@@ -3,13 +3,19 @@ package com.sanik.autoclicker
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.Gravity
 import android.widget.*
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : AppCompatActivity() {
 
@@ -34,22 +40,65 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun cardBg(hex: String, radiusDp: Float = 14f): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(Color.parseColor(hex))
+            cornerRadius = radiusDp * resources.displayMetrics.density
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val dp = resources.displayMetrics.density
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 28, 28, 28)
+            setBackgroundColor(Color.parseColor("#0F1115"))
+            setPadding((16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt())
         }
 
-        val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(
+                (16 * dp).toInt(),
+                bars.top + (12 * dp).toInt(),
+                (16 * dp).toInt(),
+                bars.bottom + (12 * dp).toInt()
+            )
+            insets
+        }
+
+        val title = TextView(this).apply {
+            text = "SanikClick"
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, (12 * dp).toInt())
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, (12 * dp).toInt())
+        }
 
         val accBtn = Button(this).apply {
             text = "Спец. возм."
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cardBg("#232732", 12f)
+            layoutParams = LinearLayout.LayoutParams(0, (44 * dp).toInt(), 1f).apply {
+                marginEnd = (6 * dp).toInt()
+            }
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
+
         val overlayBtn = Button(this).apply {
             text = "Поверх окон"
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            background = cardBg("#232732", 12f)
+            layoutParams = LinearLayout.LayoutParams(0, (44 * dp).toInt(), 1f).apply {
+                marginStart = (6 * dp).toInt()
+            }
             setOnClickListener {
                 startActivity(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
@@ -59,17 +108,34 @@ class MainActivity : AppCompatActivity() {
         btnRow.addView(accBtn)
         btnRow.addView(overlayBtn)
 
-        editor = EditText(this).apply {
+        val editorBox = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
-            )
-            gravity = android.view.Gravity.TOP
-            textSize = 13f
-            setText(prefs.getString("default", DEFAULT_SCRIPT))
+            ).apply { bottomMargin = (12 * dp).toInt() }
+            background = cardBg("#181B22", 14f)
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (12 * dp).toInt(), (10 * dp).toInt())
         }
 
+        editor = EditText(this).apply {
+            background = null
+            gravity = Gravity.TOP or Gravity.START
+            textSize = 13f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#E6EDF3"))
+            setText(prefs.getString("default", DEFAULT_SCRIPT))
+        }
+        editorBox.addView(editor)
+
         val runBtn = Button(this).apply {
-            text = "СОХРАНИТЬ И ЗАПУСТИТЬ ПАНЕЛЬ"
+            text = "ЗАПУСТИТЬ ПАНЕЛЬ"
+            isAllCaps = false
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Color.WHITE)
+            background = cardBg("#2E7D32", 14f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, (52 * dp).toInt()
+            )
             setOnClickListener {
                 if (!Settings.canDrawOverlays(this@MainActivity)) {
                     Toast.makeText(this@MainActivity, "Сначала разреши Поверх окон", Toast.LENGTH_SHORT).show()
@@ -80,8 +146,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        root.addView(title)
         root.addView(btnRow)
-        root.addView(editor)
+        root.addView(editorBox)
         root.addView(runBtn)
         setContentView(root)
     }
